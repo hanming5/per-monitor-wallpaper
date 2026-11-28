@@ -45,12 +45,11 @@ shell-JS/typelib inspection (see "Porting to a new GNOME release"); the reproduc
 was not re-run on 51. Each cost a wrong hypothesis.
 
 - **Reproduce on the install path that fails.** `./install.sh` symlinks into
-  `~/.local/share`; the RPM installs to `/usr/share`. `enable()` runs at a different point
-  in shell startup for each, and login behavior differs. The v2.2.1 overview bug reproduced
-  only from `/usr/share`, never from the symlink, across repeated reboots. To debug it,
-  `sudo install` `dist/{extension.js,metadata.json}` into
-  `/usr/share/gnome-shell/extensions/per-monitor-wallpaper@ekthor/` and remove the user
-  symlink; `rpm -V` flags the overwritten files, `sudo dnf reinstall` restores them.
+  `~/.local/share`; a system-wide install under `/usr/share` behaves differently: `enable()`
+  runs at a different point in shell startup and login behavior differs. The v2.2.1 overview
+  bug reproduced only from the system-wide path, never from the symlink, across repeated
+  reboots. To debug it, `sudo install` `dist/{extension.js,metadata.json}` into the system
+  extension directory and remove the user symlink.
 - **A correct background may not be displayed.** GNOME can open the session in the overview,
   with `global.window_group` hidden; what is on screen then is the overview's own background
   actors, filled from `gsettings picture-uri` (one image on every monitor). Check
@@ -71,17 +70,16 @@ The surface to verify: `Main.layoutManager._bgManagers` plus each manager's
 `_workspace`) → `_background._bgManager`; `global.backend.get_monitor_manager()`; and the
 `Meta.Background` texture API.
 
-Verify without a live session of the new release: download (do not install) its `gnome-shell`
-and `mutter` RPMs (`dnf download --releasever=<N>`), `rpm2cpio | cpio` them, extract the shell
-JS with `objcopy -O binary --only-section=.gresource.shell_js_resources libshell-<N>.so`, load
-that blob with `Gio.Resource`, and enumerate `/org/gnome/shell/ui/*.js`; inspect the native
+Verify without a live session of the new release: fetch (do not install) its `gnome-shell` and
+`mutter` packages, unpack them, extract the shell JS with
+`objcopy -O binary --only-section=.gresource.shell_js_resources libshell-<N>.so`, load that blob
+with `Gio.Resource`, and enumerate `/org/gnome/shell/ui/*.js`; inspect the native
 `Meta` surface with `GIRepository` 3.0 against the extracted `Meta-<N>.typelib`.
 
 GNOME 51 example (the v2.3.0 port): `Meta.Background.set_file()` and `Meta.BackgroundImageCache`
 were removed; images decode in JS via Glycin to a `CoglTexture` passed to
-`set_texture(texture, style, colorState)` — see `src/runtime/texture.ts`. The `gi://Gly` typelib
-needs no explicit RPM `Requires`: the chain `gnome-shell → gtk → gdk-pixbuf2 → glycin-libs`
-guarantees it, and `gi://Gly` resolves to `Gly-2` on Fedora 45.
+`set_texture(texture, style, colorState)` — see `src/runtime/texture.ts`. `gi://Gly` resolves
+to `Gly-2` on Fedora 45.
 
 ## Architecture
 
@@ -142,10 +140,10 @@ release. Keep all four green before claiming done.
   copied into both blocks; v2 input drops top-level `default`/`monitors`, and a non-object
   block becomes `{}`. `setMonitorEntry(cfg, mode, connector, file, fitMode)` returns
   `toV2(cfg)` with that one entry set.
-- Writers: Mural 1.0.2 writes the flat shape (on a v2 file it adds a top-level `monitors`,
-  which is ignored). Mural's light/dark release (after 1.0.2, unreleased) writes v2. Adding
-  a `light`/`dark` block by hand to a flat file makes its flat keys dead; move them under
-  `light`.
+- Writers: Mural >= 2.0.0 and user-theme-sync's preferences (which embed Mural's editor)
+  write v2. Mural < 2.0.0 writes the flat shape (on a v2 file it adds a top-level `monitors`,
+  which is ignored). Adding a `light`/`dark` block by hand to a flat file makes its flat keys
+  dead; move them under `light`.
 - Parsing is tolerant: invalid JSON, a non-object block, `monitors` or entry reads as unset.
 - The login seed writes gsettings `picture-uri` from the light default and
   `picture-uri-dark` from the dark default (each resolved as for a monitor absent from the

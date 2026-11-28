@@ -5,6 +5,19 @@ A minimal GNOME Shell extension that paints each monitor its own wallpaper, read
 cannot tile (mixed-resolution / rotated monitors), and it is writer-agnostic — any tool, or
 you by hand, can write the config.
 
+![Two monitors with different wallpapers, light style above and dark style below](docs/screenshots/two-monitors.png)
+
+## Requires / Works with
+
+| | Role | Required |
+|---|---|---|
+| GNOME Shell 51 (with Glycin, `gi://Gly`) | hosts the extension (`metadata.json` pins `shell-version` to `51`) | yes |
+| **Mural** >= 2.0.0 | writes the `light`/`dark` config this extension reads. Mural < 2.0.0 writes the legacy flat shape, which is read as both styles | optional (writer) |
+| **user-theme-sync** preferences | embed Mural's editor and write the same `light`/`dark` config | optional (writer) |
+| any other tool, or a hand edit | writes the config | optional (writer) |
+
+The extension reads the `light`/`dark` shape from 3.0.0; older versions read only the flat shape.
+
 ## Install
 
 ```bash
@@ -54,8 +67,7 @@ that, changes are live.
   under `light`.
 
 Use the **Mural** app to pick a wallpaper and fit-mode per monitor on a to-scale
-arrangement. Mural 1.0.2 writes the flat shape; on a file with `light`/`dark` blocks it
-adds a top-level `monitors`, which is ignored. Mural's light/dark release (after 1.0.2,
-unreleased) writes this config.
+arrangement. Mural >= 2.0.0 writes the shape above; Mural < 2.0.0 writes the flat shape and, on
+a file with `light`/`dark` blocks, adds a top-level `monitors`, which is ignored.
 
 Any tool can write this file automatically; you can also edit it by hand.
