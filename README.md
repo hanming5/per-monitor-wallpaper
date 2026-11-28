@@ -46,10 +46,16 @@ that, changes are live.
 - `mode` controls scaling: `zoom` (cover/crop, default), `fill` (stretch), `fit` (letterbox), `center` (native resolution, centered).
 - Each monitor takes the first that is set: the active block's `monitors` entry, the
   active block's `default`, the other block's `monitors` entry, the other block's
-  `default`. When none is set, GNOME's own wallpaper stays on that monitor.
+  `default`. When none is set, that monitor's current background is left unchanged:
+  GNOME's own wallpaper on first paint, the previously painted image after a live change.
 - A config without `light`/`dark` keys (`{ "default": …, "monitors": … }`) is still read,
-  and applies to both styles.
+  and applies to both styles. Once a `light` or `dark` key exists, top-level `default` and
+  `monitors` are ignored: when adding a `dark` block to such a file, move the existing keys
+  under `light`.
 
-Use the **Mural** app to pick a wallpaper and fit-mode per monitor on a to-scale arrangement; it writes this config.
+Use the **Mural** app to pick a wallpaper and fit-mode per monitor on a to-scale
+arrangement. Mural 1.0.2 writes the flat shape; on a file with `light`/`dark` blocks it
+adds a top-level `monitors`, which is ignored. Mural's light/dark release (after 1.0.2,
+unreleased) writes this config.
 
 Any tool can write this file automatically; you can also edit it by hand.

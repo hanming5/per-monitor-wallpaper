@@ -132,11 +132,20 @@ release. Keep all four green before claiming done.
   connector names** (`DP-1`, `HDMI-1`, `eDP-1`).
 - `mode`: `zoom` (cover/crop, default), `fill` (stretch), `fit` (letterbox), `center`.
 - Per monitor, active mode M, other mode O: `M.monitors[c]` → `M.default` →
-  `O.monitors[c]` → `O.default` → unset (the monitor keeps GNOME's background).
+  `O.monitors[c]` → `O.default` → unset. An unset monitor's current background is left
+  unchanged: GNOME's on first paint, the previously painted image after a live config or
+  color-scheme repaint.
 - No version field: the shape is v2 when a `light` or `dark` key is present. The legacy
-  flat shape (`{ "default", "monitors" }`) is still read and serves both modes. Writers
-  write v2 only; `toV2` and `setMonitorEntry(cfg, mode, connector, file, fitMode)` in
-  `src/lib/config` convert legacy input by copying the flat config into both blocks.
+  flat shape (`{ "default", "monitors" }`) is still read and serves both modes. Once a
+  `light` or `dark` key exists, top-level `default`/`monitors` are ignored.
+- `toV2` in `src/lib/config` always returns v2 that resolves as its input: legacy input is
+  copied into both blocks; v2 input drops top-level `default`/`monitors`, and a non-object
+  block becomes `{}`. `setMonitorEntry(cfg, mode, connector, file, fitMode)` returns
+  `toV2(cfg)` with that one entry set.
+- Writers: Mural 1.0.2 writes the flat shape (on a v2 file it adds a top-level `monitors`,
+  which is ignored). Mural's light/dark release (after 1.0.2, unreleased) writes v2. Adding
+  a `light`/`dark` block by hand to a flat file makes its flat keys dead; move them under
+  `light`.
 - Parsing is tolerant: invalid JSON, a non-object block, `monitors` or entry reads as unset.
 - The login seed writes gsettings `picture-uri` from the light default and
   `picture-uri-dark` from the dark default (each resolved as for a monitor absent from the
@@ -147,6 +156,18 @@ release. Keep all four green before claiming done.
 This schema is consumed by the extension and written by external tools. A schema change is a
 breaking change across writers — treat it as one: update README, `src/lib/config`, and the
 writers in lockstep, and bump deliberately.
+
+## Known limitations
+
+- Decoded textures stay cached until `disable()` (`src/runtime/texture.ts`), keyed by path +
+  mtime with no eviction; after a color-scheme toggle both modes' images are held. Each is
+  width × height × 4 bytes: 88,473,600 B (84.4 MiB) for 5760×3840.
+- The first toggle to a mode decodes its images synchronously on the compositor thread. The
+  Glycin decode of a synthetic 5760×3840 JPEG measured 235–258 ms per image on this host
+  (Ryzen 9 5950X; GPU upload not included).
+- Uneven crossfade on toggle (also present before light/dark): each background manager's
+  `changed` handler (`src/runtime/desktopBackgrounds.ts`, `connectManagers`) calls `apply()`,
+  which repaints every manager.
 
 ## Document hygiene
 
