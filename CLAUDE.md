@@ -89,8 +89,8 @@ One esbuild entry point, two code zones:
 
 - `src/extension.ts` — runtime entry; runs **inside** gnome-shell.
 - `src/lib/` — pure, runtime-agnostic logic (`config`, `mode`). Unit-tested. No `gi://` imports.
-- `src/runtime/` — shell-side units (`configSource`, `debouncer`, `desktopBackgrounds`,
-  `loginSeed`, `overviewBackgrounds`, `texture`). `texture.ts` decodes a file to a
+- `src/runtime/` — shell-side units (`colorScheme`, `configSource`, `debouncer`,
+  `desktopBackgrounds`, `loginSeed`, `overviewBackgrounds`, `texture`). `texture.ts` decodes a file to a
   `CoglTexture` via Glycin (`gi://Gly`); its type shim is `src/gi-gly.d.ts`.
 
 `gi://*` and `resource://*` imports are externalized at bundle time. GJS ambient globals
@@ -105,7 +105,8 @@ npm test         # esbuild src/lib/*.test.ts -> node --test
 npm run build    # esbuild extension.ts -> dist/ (ESM), copies metadata.json
 ```
 
-CI (`.github/workflows/release.yml`) runs check → lint → test → build on `v*` tags, then
+CI (`.github/workflows/ci.yml`) runs check → lint → test → build on pull requests and pushes
+to `main`. `.github/workflows/release.yml` runs the same four on `v*` tags, then
 packages `dist/{extension.js,metadata.json}` + `LICENSE` + `README.md` into a tarball
 release. Keep all four green before claiming done.
 
@@ -120,17 +121,53 @@ release. Keep all four green before claiming done.
 `~/.config/per-monitor-wallpaper/config.json`:
 
 ```json
-{ "default": "/path.jpg",
-  "monitors": { "DP-1": { "file": "/left.jpg", "mode": "zoom" } } }
+{ "light": { "default": "/day.jpg",   "monitors": { "DP-1": { "file": "/l.jpg", "mode": "zoom" } } },
+  "dark":  { "default": "/night.jpg", "monitors": { "DP-1": { "file": "/l-dark.jpg" } } } }
 ```
 
-- Keys are **mutter connector names** (`DP-1`, `HDMI-1`, `eDP-1`).
+- One block per color mode. Active mode: `org.gnome.desktop.interface color-scheme` =
+  `prefer-dark` → `dark`, else `light`. `changed::color-scheme` repaints every monitor
+  through the same debounced path as a config change.
+- Each block: `default` (path string or `{file, mode}`) and `monitors`, keyed by **mutter
+  connector names** (`DP-1`, `HDMI-1`, `eDP-1`).
 - `mode`: `zoom` (cover/crop, default), `fill` (stretch), `fit` (letterbox), `center`.
-- `default` paints any monitor not listed under `monitors`.
+- Per monitor, active mode M, other mode O: `M.monitors[c]` → `M.default` →
+  `O.monitors[c]` → `O.default` → unset. An unset monitor's current background is left
+  unchanged: GNOME's on first paint, the previously painted image after a live config or
+  color-scheme repaint.
+- No version field: the shape is v2 when a `light` or `dark` key is present. The legacy
+  flat shape (`{ "default", "monitors" }`) is still read and serves both modes. Once a
+  `light` or `dark` key exists, top-level `default`/`monitors` are ignored.
+- `toV2` in `src/lib/config` always returns v2 that resolves as its input: legacy input is
+  copied into both blocks; v2 input drops top-level `default`/`monitors`, and a non-object
+  block becomes `{}`. `setMonitorEntry(cfg, mode, connector, file, fitMode)` returns
+  `toV2(cfg)` with that one entry set.
+- Writers: Mural 1.0.2 writes the flat shape (on a v2 file it adds a top-level `monitors`,
+  which is ignored). Mural's light/dark release (after 1.0.2, unreleased) writes v2. Adding
+  a `light`/`dark` block by hand to a flat file makes its flat keys dead; move them under
+  `light`.
+- Parsing is tolerant: invalid JSON, a non-object block, `monitors` or entry reads as unset.
+- The login seed writes gsettings `picture-uri` from the light default and
+  `picture-uri-dark` from the dark default (each resolved as for a monitor absent from the
+  config). GNOME's own backgrounds read `picture-uri-dark` under `prefer-dark`.
+- `src/lib/config.ts` and `src/lib/mode.ts` are self-contained (no `gi://`, no runtime
+  deps) so writers can copy them verbatim.
 
 This schema is consumed by the extension and written by external tools. A schema change is a
 breaking change across writers — treat it as one: update README, `src/lib/config`, and the
 writers in lockstep, and bump deliberately.
+
+## Known limitations
+
+- Decoded textures stay cached until `disable()` (`src/runtime/texture.ts`), keyed by path +
+  mtime with no eviction; after a color-scheme toggle both modes' images are held. Each is
+  width × height × 4 bytes: 88,473,600 B (84.4 MiB) for 5760×3840.
+- The first toggle to a mode decodes its images synchronously on the compositor thread. The
+  Glycin decode of a synthetic 5760×3840 JPEG measured 235–258 ms per image on this host
+  (Ryzen 9 5950X; GPU upload not included).
+- Uneven crossfade on toggle (also present before light/dark): each background manager's
+  `changed` handler (`src/runtime/desktopBackgrounds.ts`, `connectManagers`) calls `apply()`,
+  which repaints every manager.
 
 ## Document hygiene
 

@@ -1,5 +1,6 @@
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { ColorScheme } from './runtime/colorScheme.js';
 import { ConfigSource } from './runtime/configSource.js';
 import { DesktopBackgrounds } from './runtime/desktopBackgrounds.js';
 import { OverviewBackgrounds } from './runtime/overviewBackgrounds.js';
@@ -10,6 +11,7 @@ import { clearTextureCache } from './runtime/texture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export default class PerMonitorWallpaperExtension extends Extension {
   private config: ConfigSource | null = null;
+  private scheme: ColorScheme | null = null;
   private desktop: DesktopBackgrounds | null = null;
   private overview: OverviewBackgrounds | null = null;
   private applyDebouncer: Debouncer | null = null;
@@ -17,13 +19,15 @@ export default class PerMonitorWallpaperExtension extends Extension {
 
   enable(): void {
     this.config = new ConfigSource();
-    this.desktop = new DesktopBackgrounds(this.config);
-    this.overview = new OverviewBackgrounds(this.config, (f, style) => this.desktop!.makeBackground(f, style));
-    // Single shared debounce: both the config-file watch and monitors-changed coalesce
-    // into one deferred apply (150 ms), matching 1.0.2's _scheduleApply.
+    this.scheme = new ColorScheme();
+    this.desktop = new DesktopBackgrounds(this.config, this.scheme);
+    this.overview = new OverviewBackgrounds(this.config, this.scheme, (f, style) => this.desktop!.makeBackground(f, style));
+    // Single shared debounce: the config-file watch, color-scheme changes and
+    // monitors-changed coalesce into one deferred apply (150 ms).
     this.applyDebouncer = new Debouncer(() => this.desktop!.apply());
 
     this.config.watch(() => this.applyDebouncer!.schedule());
+    this.scheme.watch(() => this.applyDebouncer!.schedule());
     seedLoginBackground(this.config);
     this.desktop.connectManagers();
     this.overview.connect();
@@ -43,11 +47,13 @@ export default class PerMonitorWallpaperExtension extends Extension {
     }
     this.applyDebouncer?.cancel();
     this.config?.stop();
+    this.scheme?.stop();
     this.desktop?.disconnect();
     this.overview?.disconnect();
     // Re-seed with handlers off so the next enable()'s seed is a no-op (no login flicker).
     if (this.config) seedLoginBackground(this.config);
     this.config = null;
+    this.scheme = null;
     this.desktop = null;
     this.overview = null;
     this.applyDebouncer = null;

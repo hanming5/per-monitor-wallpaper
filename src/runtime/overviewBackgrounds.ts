@@ -1,6 +1,7 @@
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { entryForConnector, normalizeDefault } from '../lib/config.js';
+import { connectorsOf, resolveEntry } from '../lib/config.js';
 import { modeToStyle } from '../lib/mode.js';
+import type { ColorScheme } from './colorScheme.js';
 import type { ConfigSource } from './configSource.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -17,6 +18,7 @@ export class OverviewBackgrounds {
 
   constructor(
     private readonly config: ConfigSource,
+    private readonly scheme: ColorScheme,
     private readonly makeBackground: (file: string | null, style?: number) => Any | null,
   ) {}
 
@@ -45,13 +47,8 @@ export class OverviewBackgrounds {
     const cfg = this.config.read();
     if (!cfg) return;
     const mm = (globalThis as Any).global.backend.get_monitor_manager();
-    let entry = normalizeDefault(cfg);
-    for (const connector of Object.keys(cfg.monitors ?? {})) {
-      if (mm.get_monitor_for_connector(connector) === monitorIndex) {
-        entry = entryForConnector(cfg, connector) ?? entry;
-        break;
-      }
-    }
+    const connector = connectorsOf(cfg).find((c) => mm.get_monitor_for_connector(c) === monitorIndex) ?? null;
+    const entry = resolveEntry(cfg, this.scheme.mode(), connector);
     if (!entry) return;
     const background = this.makeBackground(entry.file, modeToStyle(entry.mode));
     if (background && mgr.backgroundActor) mgr.backgroundActor.content.background = background;
