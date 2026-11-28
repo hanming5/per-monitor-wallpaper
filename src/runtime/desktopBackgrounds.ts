@@ -1,9 +1,10 @@
 import Meta from 'gi://Meta';
 import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { entryForConnector, normalizeDefault, type Config, type Entry } from '../lib/config.js';
+import { connectorsOf, resolveEntry, type Config, type Entry } from '../lib/config.js';
 import { modeToStyle } from '../lib/mode.js';
 import { loadTexture } from './texture.js';
+import type { ColorScheme } from './colorScheme.js';
 import type { ConfigSource } from './configSource.js';
 
 // Shell-private members not in @girs public types.
@@ -13,16 +14,18 @@ type AnyBg = any;
 export class DesktopBackgrounds {
   private mgrSignals: Array<[AnyBg, number]> = [];
 
-  constructor(private readonly config: ConfigSource) {}
+  constructor(
+    private readonly config: ConfigSource,
+    private readonly scheme: ColorScheme,
+  ) {}
 
-  private idxToEntry(cfg: Config): Record<number, Entry> {
+  /** Monitor index -> the config connector naming it (connected monitors only). */
+  private idxToConnector(cfg: Config): Record<number, string> {
     const mm = (globalThis as any).global.backend.get_monitor_manager();
-    const out: Record<number, Entry> = {};
-    for (const connector of Object.keys(cfg.monitors ?? {})) {
-      const entry = entryForConnector(cfg, connector);
-      if (!entry) continue;
+    const out: Record<number, string> = {};
+    for (const connector of connectorsOf(cfg)) {
       const idx = mm.get_monitor_for_connector(connector);
-      if (idx >= 0) out[idx] = entry;
+      if (idx >= 0) out[idx] = connector;
     }
     return out;
   }
@@ -51,10 +54,10 @@ export class DesktopBackgrounds {
   apply(): void {
     const cfg = this.config.read();
     if (!cfg) return;
-    const idxToEntry = this.idxToEntry(cfg);
-    const def = normalizeDefault(cfg);
+    const mode = this.scheme.mode();
+    const idxToConnector = this.idxToConnector(cfg);
     for (const bg of (Main.layoutManager as AnyBg)._bgManagers)
-      this.setBackground(bg, idxToEntry[bg._monitorIndex] ?? def);
+      this.setBackground(bg, resolveEntry(cfg, mode, idxToConnector[bg._monitorIndex] ?? null));
   }
 
   private setBackground(bg: AnyBg, entry: Entry | null): void {
