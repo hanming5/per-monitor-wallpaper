@@ -17,6 +17,7 @@ export class DesktopBackgrounds {
   constructor(
     private readonly config: ConfigSource,
     private readonly scheme: ColorScheme,
+    private readonly onApplied: () => void = () => {},
   ) {}
 
   /** Monitor index -> the config connector naming it (connected monitors only). */
@@ -58,6 +59,7 @@ export class DesktopBackgrounds {
     const idxToConnector = this.idxToConnector(cfg);
     for (const bg of (Main.layoutManager as AnyBg)._bgManagers)
       this.setBackground(bg, resolveEntry(cfg, mode, idxToConnector[bg._monitorIndex] ?? null));
+    this.onApplied();
   }
 
   private setBackground(bg: AnyBg, entry: Entry | null): void {

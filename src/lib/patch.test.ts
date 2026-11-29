@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { wrapAfter } from './patch.js';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+class Base {
+  calls: string[] = [];
+  make(x: number): number {
+    this.calls.push(`make:${x}`);
+    return x * 2;
+  }
+}
+
+const noError = (e: unknown) => assert.fail(`unexpected onError: ${e}`);
+
+test('wrapAfter: missing or non-function member -> null, target untouched', () => {
+  const t: any = { n: 1 };
+  assert.equal(wrapAfter(t, 'absent', () => {}, noError), null);
+  assert.equal(wrapAfter(t, 'n', () => {}, noError), null);
+  assert.deepEqual(Object.keys(t), ['n']);
+});
+
+test('wrapAfter: original runs first with args and this; result passes through', () => {
+  const seen: Array<[unknown, unknown[]]> = [];
+  const restore = wrapAfter(Base.prototype, 'make', (self, args) => {
+    assert.deepEqual((self as Base).calls, ['make:3']);
+    seen.push([self, args]);
+  }, noError);
+  try {
+    const b = new Base();
+    assert.equal(b.make(3), 6);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0][0], b);
+    assert.deepEqual(seen[0][1], [3]);
+  } finally {
+    restore!();
+  }
+});
+
+test('wrapAfter: throwing hook -> onError, result unchanged', () => {
+  const errors: unknown[] = [];
+  const restore = wrapAfter(Base.prototype, 'make', () => {
+    throw new Error('boom');
+  }, (e) => errors.push(e));
+  try {
+    assert.equal(new Base().make(4), 8);
+    assert.equal(errors.length, 1);
+    assert.match(String(errors[0]), /boom/);
+  } finally {
+    restore!();
+  }
+});
+
+test('wrapAfter: throwing original propagates, hook not run', () => {
+  const t: any = { f() { throw new Error('orig'); } };
+  let ran = false;
+  const restore = wrapAfter(t, 'f', () => { ran = true; }, noError);
+  assert.throws(() => t.f(), /orig/);
+  assert.equal(ran, false);
+  restore!();
+});
+
+test('wrapAfter: restore puts the own original back; hook stops', () => {
+  const original = Base.prototype.make;
+  let n = 0;
+  const restore = wrapAfter(Base.prototype, 'make', () => { n++; }, noError);
+  assert.notEqual(Base.prototype.make, original);
+  restore!();
+  assert.equal(Base.prototype.make, original);
+  new Base().make(1);
+  assert.equal(n, 0);
+});
+
+test('wrapAfter: inherited member -> restore deletes the own wrapper', () => {
+  class Sub extends Base {}
+  const restore = wrapAfter(Sub.prototype, 'make', () => {}, noError);
+  assert.ok(Object.prototype.hasOwnProperty.call(Sub.prototype, 'make'));
+  restore!();
+  assert.ok(!Object.prototype.hasOwnProperty.call(Sub.prototype, 'make'));
+  assert.equal(Sub.prototype.make, Base.prototype.make);
+});
+
+test('wrapAfter: restore under a later patch keeps it; ours becomes a pass-through', () => {
+  const original = Base.prototype.make;
+  let ours = 0;
+  let theirs = 0;
+  const restore = wrapAfter(Base.prototype, 'make', () => { ours++; }, noError);
+  const ourWrapper = Base.prototype.make;
+  Base.prototype.make = function (this: Base, x: number) {
+    theirs++;
+    return ourWrapper.call(this, x);
+  };
+  const theirWrapper = Base.prototype.make;
+  restore!();
+  assert.equal(Base.prototype.make, theirWrapper);
+  assert.equal(new Base().make(5), 10);
+  assert.equal(theirs, 1);
+  assert.equal(ours, 0);
+  Base.prototype.make = original;
+});
+
+test('wrapAfter: restore is idempotent', () => {
+  const original = Base.prototype.make;
+  const restore = wrapAfter(Base.prototype, 'make', () => {}, noError);
+  restore!();
+  restore!();
+  assert.equal(Base.prototype.make, original);
+});

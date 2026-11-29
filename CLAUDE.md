@@ -30,12 +30,13 @@ These rules bind your replies and any document you write or edit, equally.
 "Verified" means reproduced on this host, not "the build passed". A green `tsc`/`eslint`/build
 proves the bundle compiles; it proves **nothing** about runtime behavior.
 
-- `src/lib/*` (`config`, `mode`) is **pure and node-testable** — this is the only
+- `src/lib/*` (`config`, `mode`, `patch`) is **pure and node-testable** — this is the only
   code `npm test` covers. Changes here are verifiable headlessly.
-- `src/runtime/*` (shell-side) requires a **live GNOME 51 session**.
-  It cannot be unit-tested headless. To verify it, build, install, and observe in a real
-  session — on Wayland that needs one logout/login (see "Install & runtime"). Say so when a
-  change here is unverified rather than implying it was checked.
+- `src/extension.ts` and `src/runtime/*` (shell-side) run inside gnome-shell. They are
+  verifiable on this host without installing, in a headless gnome-shell on a private bus
+  (see "Runtime verification"). Behavior in the operator's real session (install + one
+  logout/login on Wayland, see "Install & runtime") is a separate claim; say so when it is
+  unverified rather than implying it was checked.
 
 ## Debugging login-time behavior
 
@@ -67,8 +68,13 @@ The surface to verify: `Main.layoutManager._bgManagers` plus each manager's
 `_monitorIndex`/`backgroundActor`; `Main.overview._overview`, its `.visible` getter and the
 `showing`/`shown`/`hidden` signal names; the overview manager path `_controls`/`.controls` →
 `_workspacesDisplay._workspacesViews` → `_workspaces` (or `_workspacesView._workspaces`, or
-`_workspace`) → `_background._bgManager`; `global.backend.get_monitor_manager()`; and the
-`Meta.Background` texture API.
+`_workspace`) → `_background._bgManager`; `global.backend.get_monitor_manager()`; the
+`Meta.Background` texture API; `ui/workspaceAnimation.js`'s export `WorkspaceBackground` with
+its prototype method `_createBackground()` and the `_bgManager` it sets; `ui/unlockDialog.js`'s
+export `UnlockDialog` with its prototype method `_createBackground(monitorIndex)`, which pushes
+onto `_bgManagers`; `Main.screenShield._dialog`; and `ui/background.js` `BackgroundManager`'s
+`changed` signal (emitted after it swaps `backgroundActor`). Missing hook points are logged and
+leave those backgrounds GNOME's (`wrapAfter` returns null).
 
 Verify without a live session of the new release: fetch (do not install) its `gnome-shell` and
 `mutter` packages, unpack them, extract the shell JS with
@@ -86,10 +92,28 @@ to `Gly-2` on Fedora 45.
 One esbuild entry point, two code zones:
 
 - `src/extension.ts` — runtime entry; runs **inside** gnome-shell.
-- `src/lib/` — pure, runtime-agnostic logic (`config`, `mode`). Unit-tested. No `gi://` imports.
+- `src/lib/` — pure, runtime-agnostic logic (`config`, `mode`, `patch`). Unit-tested. No
+  `gi://` imports. `patch.ts` (`wrapAfter`) wraps a method to run a hook after it and returns
+  its restore.
 - `src/runtime/` — shell-side units (`colorScheme`, `configSource`, `debouncer`,
-  `desktopBackgrounds`, `loginSeed`, `overviewBackgrounds`, `texture`). `texture.ts` decodes a file to a
-  `CoglTexture` via Glycin (`gi://Gly`); its type shim is `src/gi-gly.d.ts`.
+  `desktopBackgrounds`, `loginSeed`, `overviewBackgrounds`, `texture`,
+  `transientBackgrounds`). `texture.ts` decodes a file to a `CoglTexture` via Glycin
+  (`gi://Gly`); its type shim is `src/gi-gly.d.ts`. `src/shell-ui.d.ts` declares the shell
+  module @girs lacks (`ui/unlockDialog.js`).
+
+Who paints which background:
+
+- Desktop (`Main.layoutManager._bgManagers`): `desktopBackgrounds` resolves the config per
+  monitor and sets each manager's `backgroundActor.content.background`.
+- Overview (one manager per monitor and workspace): `overviewBackgrounds` resolves the config
+  on `showing`/`shown`.
+- Workspace-switch animation and lock screen: `transientBackgrounds` wraps
+  `WorkspaceBackground.prototype._createBackground` and `UnlockDialog.prototype._createBackground`
+  (`wrapAfter`). Each new manager is given the desktop manager's current background for its
+  monitor, again on its `changed` (it swapped its actor, e.g. on a color-scheme change), and
+  after every `desktopBackgrounds.apply()` (`refresh`). It reads no config and decodes nothing.
+  A tracked manager is dropped when its current actor is destroyed. `disable()` restores both
+  methods and disconnects every handler; backgrounds already set stay until GNOME replaces them.
 
 `gi://*` and `resource://*` imports are externalized at bundle time. GJS ambient globals
 (`log`, `globalThis`) are declared in `eslint.config.js`.
@@ -113,6 +137,24 @@ release. Keep all four green before claiming done.
 `./install.sh` builds `dist/` then symlinks it into the user extensions dir and enables it
 (`--copy` to copy, `--uninstall` to remove). On Wayland a newly-installed extension requires
 **one logout/login** before it loads; after that, config changes are live.
+
+## Session modes
+
+`metadata.json` sets `"session-modes": ["user", "unlock-dialog"]`. Justification: the lock
+screen's backgrounds (`ui/unlockDialog.js`, one blurred `BackgroundManager` per monitor) are
+filled from gsettings `picture-uri(-dark)`, one image on every monitor; the extension sets them
+to the per-monitor wallpapers. It draws no UI and handles no input. While locked it keeps its
+config-file and color-scheme watchers, repaints the desktop backgrounds behind the shield, and
+mirrors them into the lock screen's. With `["user"]` alone the shell disables it on lock (the
+lock screen then shows `picture-uri` on every monitor) and enables it on unlock.
+
+Staying enabled across a lock also means (from the code): the texture cache is not cleared
+on lock, so unlock decodes nothing; `seedLoginBackground` runs on `enable()`/`disable()` only,
+no longer on every lock cycle.
+
+The shell builds the lock screen in `ScreenShield.activate()` before it pushes the
+`unlock-dialog` session mode, so an `enable()` during that mode change (an extension rebase)
+finds it built; `enable()` therefore also tracks `Main.screenShield._dialog._bgManagers`.
 
 ## Config contract (load-bearing — do not break)
 
@@ -166,6 +208,50 @@ writers in lockstep, and bump deliberately.
 - Uneven crossfade on toggle (also present before light/dark): each background manager's
   `changed` handler (`src/runtime/desktopBackgrounds.ts`, `connectManagers`) calls `apply()`,
   which repaints every manager.
+- Monitor hotplug: the shell rebuilds the desktop managers with GNOME's background, and they
+  keep it until the debounced `apply()` (150 ms). Measured with `Main.layoutManager._monitorsChanged()`
+  called directly (no real connector change): GNOME's at 0, 50, 100 ms, ours from 150 ms. While
+  locked the lock screen rebuilds its managers on the same signal and mirrors the desktop's
+  until that `apply()` (from the code).
+
+## Runtime verification
+
+Headless method (scripts are scratch, not in the repo): `env -i` with `HOME`,
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` set to
+throwaway dirs (`XDG_RUNTIME_DIR` short: the Wayland socket path is limited to 108 bytes), then
+`dbus-run-session -- gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x800
+--virtual-monitor 1280x800` (connectors `Meta-0` at x 0, `Meta-1` at x 1280). `dist/` is copied
+to `$XDG_DATA_HOME/gnome-shell/extensions/per-monitor-wallpaper@ekthor` (it takes precedence
+over a system-wide copy of the same UUID; the shell logs that) and enabled through
+`org.gnome.shell enabled-extensions` before the shell starts. A test-only extension sets
+`global.context.unsafe_mode` for `org.gnome.Shell.Eval` / `org.gnome.Shell.Screenshot` and
+drives a virtual pointer. Images are generated solid colours, distinct per mode and monitor,
+and another for gsettings `picture-uri(-dark)`; screenshots are sampled at 5 points per
+monitor. Animations slowed with `St.Settings.slow_down_factor`. 0 `JS ERROR` in every run below.
+
+Runs on GNOME Shell 51.1 (v3.1.0):
+
+- Workspace switch by a wheel scroll on the Activities button (`Main.wm.handleWorkspaceScroll`),
+  2 static workspaces, 20x slower, 12 frames: every frame showed the per-monitor colours, in
+  light and dark, with and without `default` in the config; every animation manager held the
+  extension's `Meta.Background` (184 samples). At real speed the same. With the hook off
+  (v3.0.0) the frames showed the seeded `default` on both monitors, or `picture-uri` without one.
+- Color scheme flipped to dark during a 40x slower switch: the frames after the flip showed
+  the dark per-monitor colours.
+- Lock screen: blurred and dimmed per-monitor colours (brightness 0.65) on each monitor in
+  light and dark, after a color-scheme flip while locked, after replacing `config.json` while
+  locked (monitors swapped), and after `gnome-extensions disable` + `enable` while locked.
+  Unlock showed the desktop's per-monitor colours of the current mode. Extension off: the lock
+  screen showed `picture-uri` dimmed on both monitors.
+- Lifecycle: state `ACTIVE` while locked; across 6 lock cycles and 3 disable/enable cycles
+  the desktop managers had 2 `changed` handlers each while enabled and 1 (the shell's) while
+  disabled; each lock-screen manager had 1 while enabled and 0 after a disable; tracked managers
+  were 2 while locked and 0 after unlock or after a switch ended; both `_createBackground`
+  methods were GNOME's after each `disable()` and wrapped after each `enable()`.
+- Overview open (10x slower) and app grid: per-monitor colours in every frame.
+
+Not run: a real login session, a touchpad swipe or keyboard workspace switch (same
+`_prepareWorkspaceSwitch` path), dynamic workspaces, a real hotplug.
 
 ## Document hygiene
 
