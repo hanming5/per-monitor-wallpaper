@@ -5,6 +5,9 @@ A minimal GNOME Shell extension that paints each monitor its own wallpaper, read
 cannot tile (mixed-resolution / rotated monitors), and it is writer-agnostic — any tool, or
 you by hand, can write the config.
 
+The per-monitor wallpapers show on the desktop, in the overview, during workspace-switch
+animations, and on the lock screen (blurred, as GNOME draws it).
+
 ![Two monitors with different wallpapers, light style above and dark style below](docs/screenshots/two-monitors.png)
 
 ## Requires / Works with
