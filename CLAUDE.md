@@ -70,11 +70,13 @@ The surface to verify: `Main.layoutManager._bgManagers` plus each manager's
 `_workspacesDisplay._workspacesViews` → `_workspaces` (or `_workspacesView._workspaces`, or
 `_workspace`) → `_background._bgManager`; `global.backend.get_monitor_manager()`; the
 `Meta.Background` texture API; `ui/workspaceAnimation.js`'s export `WorkspaceBackground` with
-its prototype method `_createBackground()` and the `_bgManager` it sets; `ui/unlockDialog.js`'s
-export `UnlockDialog` with its prototype method `_createBackground(monitorIndex)`, which pushes
-onto `_bgManagers`; `Main.screenShield._dialog`; and `ui/background.js` `BackgroundManager`'s
-`changed` signal (emitted after it swaps `backgroundActor`). Missing hook points are logged and
-leave those backgrounds GNOME's (`wrapAfter` returns null).
+its prototype method `_createBackground()` and the `_bgManager` it sets; the in-flight switch path
+`Main.wm._workspaceAnimation._switchData.monitors` → `_workspaceGroups` → `_background._bgManager`;
+`ui/unlockDialog.js`'s export `UnlockDialog` with its prototype method
+`_createBackground(monitorIndex)`, which pushes onto `_bgManagers`; `Main.screenShield._dialog`;
+and `ui/background.js` `BackgroundManager`'s `changed` signal (emitted after it swaps
+`backgroundActor`). Missing hook points are logged and leave those backgrounds GNOME's
+(`wrapAfter` returns null).
 
 Verify without a live session of the new release: fetch (do not install) its `gnome-shell` and
 `mutter` packages, unpack them, extract the shell JS with
@@ -112,6 +114,7 @@ Who paints which background:
   (`wrapAfter`). Each new manager is given the desktop manager's current background for its
   monitor, again on its `changed` (it swapped its actor, e.g. on a color-scheme change), and
   after every `desktopBackgrounds.apply()` (`refresh`). It reads no config and decodes nothing.
+  `enable()` also tracks the managers of a workspace switch in flight and of a built lock screen.
   A tracked manager is dropped when its current actor is destroyed. `disable()` restores both
   methods and disconnects every handler; backgrounds already set stay until GNOME replaces them.
 
@@ -238,6 +241,10 @@ Runs on GNOME Shell 51.1 (v3.1.0):
   (v3.0.0) the frames showed the seeded `default` on both monitors, or `picture-uri` without one.
 - Color scheme flipped to dark during a 40x slower switch: the frames after the flip showed
   the dark per-monitor colours.
+- `enable()` during a 40x slower switch (`--force-animations`; the headless renderer inhibits
+  animations otherwise): the 4 animation managers held the desktop managers' backgrounds and
+  were untracked when the switch ended. Without this tracking (v3.1.0) they held GNOME's until
+  the switch ended.
 - Lock screen: blurred and dimmed per-monitor colours (brightness 0.65) on each monitor in
   light and dark, after a color-scheme flip while locked, after replacing `config.json` while
   locked (monitors swapped), and after `gnome-extensions disable` + `enable` while locked.

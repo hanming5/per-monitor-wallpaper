@@ -35,6 +35,13 @@ export class TransientBackgrounds {
     // The shell builds the lock screen before entering the unlock-dialog session mode, so an
     // enable() during that mode change finds it already built.
     for (const mgr of (Main as Any).screenShield?._dialog?._bgManagers ?? []) this.track(mgr);
+    // An enable() during a workspace switch finds that switch's backgrounds already built.
+    for (const monitor of (Main.wm as Any)._workspaceAnimation?._switchData?.monitors ?? []) {
+      for (const group of monitor._workspaceGroups ?? []) {
+        const mgr = group._background?._bgManager;
+        if (mgr) this.track(mgr);
+      }
+    }
   }
 
   disable(): void {
